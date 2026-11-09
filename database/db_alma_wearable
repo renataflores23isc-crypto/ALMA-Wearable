@@ -1,0 +1,148 @@
+CREATE DATABASE IF NOT EXISTS db_alma_wearable
+ CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+USE db_alma_wearable;
+
+CREATE TABLE cuidadores (
+ id_cuidador BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ nombre_completo VARCHAR(150) NOT NULL,
+ correo VARCHAR(150) NOT NULL UNIQUE,
+ telefono VARCHAR(20),
+ password_hash VARCHAR(255) NOT NULL,
+ fecha_registro TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ activo BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB;
+
+CREATE TABLE adultos_mayores (
+ id_adulto BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ nombre_completo VARCHAR(150) NOT NULL,
+ fecha_nacimiento DATE,
+ telefono VARCHAR(20),
+ direccion VARCHAR(255),
+ contacto_emergencia VARCHAR(150),
+ telefono_emergencia VARCHAR(20),
+ observaciones TEXT,
+ fecha_registro TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ activo BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB;
+
+CREATE TABLE cuidadores_adultos (
+ id_cuidador BIGINT UNSIGNED NOT NULL,
+ id_adulto BIGINT UNSIGNED NOT NULL,
+ parentesco VARCHAR(60),
+ es_contacto_principal BOOLEAN NOT NULL DEFAULT FALSE,
+ fecha_asignacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY (id_cuidador, id_adulto),
+ FOREIGN KEY (id_cuidador) REFERENCES cuidadores(id_cuidador)
+   ON DELETE CASCADE ON UPDATE CASCADE,
+ FOREIGN KEY (id_adulto) REFERENCES adultos_mayores(id_adulto)
+   ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE dispositivos (
+    id_dispositivo BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    id_adulto BIGINT UNSIGNED NOT NULL,
+    nombre_dispositivo VARCHAR(100) NOT NULL DEFAULT 'ALMA-Wearable',
+    identificador_ble VARCHAR(100) NOT NULL UNIQUE,
+    uuid_servicio VARCHAR(36),
+    uuid_caracteristica VARCHAR(36),
+    nivel_bateria TINYINT UNSIGNED,
+    estado_conexion ENUM(
+        'CONECTADO',
+        'DESCONECTADO',
+        'SINCRONIZANDO'
+    ) NOT NULL DEFAULT 'DESCONECTADO',
+    fecha_vinculacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    ultima_conexion DATETIME,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+
+    FOREIGN KEY (id_adulto)
+        REFERENCES adultos_mayores(id_adulto)
+        ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE lecturas_sensores (
+    id_lectura BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    id_dispositivo BIGINT UNSIGNED NOT NULL,
+    frecuencia_cardiaca SMALLINT UNSIGNED,
+    spo2 DECIMAL(5,2),
+    aceleracion_x DECIMAL(8,3),
+    aceleracion_y DECIMAL(8,3),
+    aceleracion_z DECIMAL(8,3),
+    nivel_audio INT UNSIGNED,
+    nivel_bateria TINYINT UNSIGNED,
+    estado ENUM(
+        'NORMAL',
+        'ALERTA_CAIDA',
+        'PULSO_ANOMALO',
+        'OTRO'
+    ) NOT NULL DEFAULT 'NORMAL',
+    fecha_lectura DATETIME DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (id_dispositivo)
+        REFERENCES dispositivos(id_dispositivo)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+
+    INDEX idx_lecturas_fecha (id_dispositivo, fecha_lectura)
+) ENGINE=InnoDB;
+
+CREATE TABLE eventos (
+    id_evento BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    id_dispositivo BIGINT UNSIGNED NOT NULL,
+    tipo_evento ENUM(
+        'CAIDA_DETECTADA',
+        'PULSO_ANOMALO',
+        'ASISTENCIA_VOZ',
+        'BATERIA_BAJA',
+        'DESCONEXION',
+        'OTRO'
+    ) NOT NULL,
+    titulo VARCHAR(120) NOT NULL,
+    descripcion TEXT,
+    nivel_prioridad ENUM(
+        'BAJA',
+        'MEDIA',
+        'ALTA',
+        'CRITICA'
+    ) DEFAULT 'MEDIA',
+    estado_atencion ENUM(
+        'PENDIENTE',
+        'ATENDIDO',
+        'FALSA_ALARMA',
+        'CERRADO'
+    ) DEFAULT 'PENDIENTE',
+    fecha_evento DATETIME DEFAULT CURRENT_TIMESTAMP,
+    fecha_atencion DATETIME,
+    atendido_por BIGINT UNSIGNED,
+
+    FOREIGN KEY (id_dispositivo)
+        REFERENCES dispositivos(id_dispositivo)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+
+    FOREIGN KEY (atendido_por)
+        REFERENCES cuidadores(id_cuidador)
+        ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE recordatorios (
+    id_recordatorio BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    id_adulto BIGINT UNSIGNED NOT NULL,
+    id_cuidador BIGINT UNSIGNED NOT NULL,
+    titulo VARCHAR(120) NOT NULL,
+    descripcion TEXT,
+    fecha_hora DATETIME NOT NULL,
+    repeticion ENUM(
+        'NINGUNA',
+        'DIARIA',
+        'SEMANAL'
+    ) DEFAULT 'NINGUNA',
+    activo BOOLEAN DEFAULT TRUE,
+    fecha_creacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (id_adulto)
+        REFERENCES adultos_mayores(id_adulto)
+        ON DELETE CASCADE ON UPDATE CASCADE,
+
+    FOREIGN KEY (id_cuidador)
+        REFERENCES cuidadores(id_cuidador)
+        ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
