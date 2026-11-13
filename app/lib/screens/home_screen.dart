@@ -2,12 +2,162 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 import '../widgets/status_card.dart';
+import '../models/adulto_mayor.dart';
+import '../services/api_service.dart';
 
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key});
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, this.apiService});
+
+  final ApiService? apiService;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  late final ApiService _apiService;
+  late Future<List<AdultoMayor>> _adultosFuture;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _apiService = widget.apiService ?? ApiService();
+
+    _cargarAdultos();
+  }
+
+  void _cargarAdultos() {
+    _adultosFuture = _apiService.obtenerAdultosMayores();
+  }
+
+  void _reintentar() {
+    setState(() {
+      _cargarAdultos();
+    });
+  }
+
+  int _calcularEdad(String? fechaNacimiento) {
+    if (fechaNacimiento == null || fechaNacimiento.isEmpty) {
+      return 0;
+    }
+
+    try {
+      final fecha = DateTime.parse(fechaNacimiento);
+      final hoy = DateTime.now();
+
+      int edad = hoy.year - fecha.year;
+
+      if (hoy.month < fecha.month ||
+          (hoy.month == fecha.month && hoy.day < fecha.day)) {
+        edad--;
+      }
+
+      return edad;
+    } catch (_) {
+      return 0;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    return FutureBuilder<List<AdultoMayor>>(
+      future: _adultosFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const SafeArea(
+            child: Center(
+              child: CircularProgressIndicator(color: AppTheme.primary),
+            ),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return _construirMensaje(
+            icono: Icons.cloud_off_outlined,
+            titulo: 'No se pudo conectar con ALMA',
+            mensaje: 'Verifica tu conexión y vuelve a intentarlo.',
+            boton: true,
+          );
+        }
+
+        final adultos = snapshot.data ?? [];
+
+        if (adultos.isEmpty) {
+          return _construirMensaje(
+            icono: Icons.person_search_outlined,
+            titulo: 'No hay adultos mayores registrados',
+            mensaje: 'Registra un adulto mayor para visualizar su información.',
+            boton: false,
+          );
+        }
+
+        // Seleccionamos el primer adulto activo.
+        // Si ninguno está activo, mostramos el primero registrado.
+        final adulto = adultos.firstWhere(
+          (elemento) => elemento.activo,
+          orElse: () => adultos.first,
+        );
+
+        return _construirInicio(adulto);
+      },
+    );
+  }
+
+  Widget _construirMensaje({
+    required IconData icono,
+    required String titulo,
+    required String mensaje,
+    required bool boton,
+  }) {
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icono, size: 55, color: AppTheme.secondaryText),
+              const SizedBox(height: 18),
+              Text(
+                titulo,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                mensaje,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppTheme.secondaryText,
+                  fontSize: 13,
+                ),
+              ),
+              if (boton) ...[
+                const SizedBox(height: 22),
+                ElevatedButton.icon(
+                  onPressed: _reintentar,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Reintentar'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _construirInicio(AdultoMayor adulto) {
+    final edad = _calcularEdad(adulto.fechaNacimiento);
+
+    final direccion = adulto.direccion?.isNotEmpty == true
+        ? adulto.direccion!
+        : 'Sin dirección registrada';
+
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 34, 20, 20),
@@ -33,6 +183,8 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 22),
+
+            // Información del adulto mayor desde MariaDB.
             Container(
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
@@ -54,21 +206,23 @@ class HomeScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Don Roberto',
-                              style: TextStyle(
+                              adulto.nombreCompleto,
+                              style: const TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            SizedBox(height: 3),
+                            const SizedBox(height: 3),
                             Text(
-                              '82 años • En Casa',
-                              style: TextStyle(
+                              edad > 0
+                                  ? '$edad años • En Casa'
+                                  : 'Edad no disponible • En Casa',
+                              style: const TextStyle(
                                 color: AppTheme.secondaryText,
                                 fontSize: 12,
                               ),
@@ -118,7 +272,9 @@ class HomeScreen extends StatelessWidget {
                 ],
               ),
             ),
+
             const SizedBox(height: 22),
+
             const Text(
               'ESTADO',
               style: TextStyle(
@@ -127,10 +283,12 @@ class HomeScreen extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
+
             const SizedBox(height: 16),
-            const Row(
+
+            Row(
               children: [
-                Expanded(
+                const Expanded(
                   child: StatusCard(
                     title: 'Batería Pulsera',
                     icon: Icons.battery_charging_full,
@@ -139,20 +297,22 @@ class HomeScreen extends StatelessWidget {
                     description: 'Dispositivo conectado',
                   ),
                 ),
-                SizedBox(width: 12),
+                const SizedBox(width: 12),
                 Expanded(
                   child: StatusCard(
                     title: 'Ubicación',
                     icon: Icons.location_on_outlined,
                     iconColor: Colors.orange,
-                    value: 'Calle Principal 240',
-                    description: 'Último reporte hace 1m',
+                    value: direccion,
+                    description: 'Dirección registrada',
                     showMapLink: true,
                   ),
                 ),
               ],
             ),
+
             const SizedBox(height: 20),
+
             SizedBox(
               width: double.infinity,
               height: 50,
