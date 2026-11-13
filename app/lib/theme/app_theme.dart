@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 class AppTheme {
@@ -9,6 +8,8 @@ class AppTheme {
   static const Color success = Color(0xFF10B981);
   static const Color danger = Color(0xFFEF4444);
   static const Color secondaryText = Color(0xFF94A3B8);
+  static const Color alertBackgroundStart = Color(0xFF3B0B0B);
+  static const Color warning = Color(0xFFFF453A);
 
   static ThemeData get darkTheme {
     return ThemeData(

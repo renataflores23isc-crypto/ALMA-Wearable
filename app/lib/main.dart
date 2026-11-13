@@ -1,7 +1,7 @@
-
 import 'package:flutter/material.dart';
+
+import 'screens/app_shell.dart';
 import 'theme/app_theme.dart';
-import 'screens/home_screen.dart';
 
 void main() {
   runApp(const AlmaApp());
@@ -16,7 +16,7 @@ class AlmaApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'ALMA-Wearable',
       theme: AppTheme.darkTheme,
-      home: const HomeScreen(),
+      home: const AppShell(),
     );
   }
 }
