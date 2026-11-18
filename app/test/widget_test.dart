@@ -1,30 +1,75 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:app/main.dart';
+import 'package:app/screens/app_shell.dart';
+import 'package:app/models/adulto_mayor.dart';
+import 'package:app/services/api_service.dart';
+
+class FakeApiService extends ApiService {
+  @override
+  Future<List<AdultoMayor>> obtenerAdultosMayores() async {
+    return [
+      AdultoMayor(
+        idAdulto: 1,
+        nombreCompleto: 'Roberto Vázquez Fernández',
+        activo: true,
+      ),
+    ];
+  }
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const AlmaApp());
+  testWidgets('navega por las cuatro pantallas de ALMA', (tester) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    await tester.pumpWidget(
+      MaterialApp(home: AppShell(apiService: FakeApiService())),
+    );
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    // Pantalla principal
+    expect(find.textContaining('Roberto'), findsWidgets);
+
+    // Historial
+    await tester.tap(find.text('Historial'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Historial de Eventos'), findsOneWidget);
+
+    // Pantalla de alerta
+    await tester.tap(find.text('Alerta'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('ALMA: Posible caída\ndetectada'), findsOneWidget);
+
+    expect(find.text('Inicio'), findsNothing);
+
+    // Regresar mediante el botón
+    await tester.tap(find.byTooltip('Regresar'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Historial de Eventos'), findsOneWidget);
+
+    // Volver a abrir alerta y regresar con el sistema
+    await tester.tap(find.text('Alerta'));
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Historial de Eventos'), findsOneWidget);
+
+    // Ajustes
+    await tester.tap(find.text('Ajustes'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sensibilidad de caída'), findsOneWidget);
+
+    expect(find.text('Bluetooth: Pulsera ALMA linked'), findsOneWidget);
   });
 }

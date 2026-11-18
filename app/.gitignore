@@ -46,3 +46,9 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Configuración local de Android
+/android/local.properties
+
+# Archivos temporales de macOS/Flutter
+/macos/Flutter/ephemeral/

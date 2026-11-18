@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../models/sensor_data.dart';
+import '../models/adulto_mayor.dart';
 import '../services/ble_service.dart';
 import '../services/alma_ai_service.dart';
+import '../services/api_service.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.apiService});
+
+  final ApiService? apiService;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -14,7 +18,9 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final BleService _bleService = BleService();
   final AlmaAiService _aiService = AlmaAiService();
+  late final ApiService _apiService;
 
+  AdultoMayor? _adultoActivo;
   int _selectedIndex = 0;
 
   late final TextEditingController _apiKeyController;
@@ -23,6 +29,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _apiService = widget.apiService ?? ApiService();
+
     _apiKeyController = TextEditingController(text: _aiService.geminiApiKey);
     _phoneController = TextEditingController(text: _aiService.telefonoCuidador);
 
@@ -34,8 +42,44 @@ class _HomeScreenState extends State<HomeScreen> {
       _aiService.manejarEmergenciaWearable(data);
     };
 
+    _cargarAdultoDesdeApi();
     _aiService.inicializar();
     _bleService.iniciarEscaneo();
+  }
+
+  Future<void> _cargarAdultoDesdeApi() async {
+    try {
+      final adultos = await _apiService.obtenerAdultosMayores();
+      if (adultos.isNotEmpty && mounted) {
+        final seleccionado = adultos.firstWhere(
+          (elemento) => elemento.activo,
+          orElse: () => adultos.first,
+        );
+        setState(() {
+          _adultoActivo = seleccionado;
+          _aiService.nombreAdultoMayor = seleccionado.nombreCompleto;
+        });
+      }
+    } catch (_) {
+      // Si el servidor MariaDB local está apagado durante pruebas de campo,
+      // mantiene los datos predeterminados de Don Roberto sin bloquear la app.
+    }
+  }
+
+  int _calcularEdad(String? fechaNacimiento) {
+    if (fechaNacimiento == null || fechaNacimiento.isEmpty) return 82;
+    try {
+      final fecha = DateTime.parse(fechaNacimiento);
+      final hoy = DateTime.now();
+      int edad = hoy.year - fecha.year;
+      if (hoy.month < fecha.month ||
+          (hoy.month == fecha.month && hoy.day < fecha.day)) {
+        edad--;
+      }
+      return edad;
+    } catch (_) {
+      return 82;
+    }
   }
 
   void _onStateChanged() {
@@ -99,11 +143,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ===========================================================================
-  // PESTAÑA 1: INICIO (DISEÑO ORIGINAL + TELEMETRÍA BLE EN VIVO + VOZ IA)
+  // PESTAÑA 1: INICIO (UI + DATOS MARIADB + TELEMETRÍA BLE + VOZ GEMINI IA)
   // ===========================================================================
   Widget _buildInicioTab() {
     final data = _bleService.currentData;
     final bool enAlerta = data.esAlerta || _aiService.alertaActiva;
+
+    final nombreMostrar = _adultoActivo?.nombreCompleto ?? 'Don Roberto';
+    final edadMostrar = _adultoActivo != null
+        ? _calcularEdad(_adultoActivo!.fechaNacimiento)
+        : 82;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
@@ -114,13 +163,24 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'ALMA',
-                style: TextStyle(
-                  color: Color(0xFFFF7185),
-                  fontSize: 23,
-                  fontWeight: FontWeight.w500,
-                ),
+              Row(
+                children: [
+                  Image.asset(
+                    'assets/alma_logo.png',
+                    width: 36,
+                    height: 24,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'ALMA',
+                    style: TextStyle(
+                      color: Color(0xFFFF7185),
+                      fontSize: 23,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
               ),
               IconButton(
                 onPressed: _bleService.isConnected
@@ -170,21 +230,21 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Don Roberto',
-                            style: TextStyle(
+                            nombreMostrar,
+                            style: const TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-                          SizedBox(height: 3),
+                          const SizedBox(height: 3),
                           Text(
-                            '82 años • En Casa',
-                            style: TextStyle(
+                            '$edadMostrar años • En Casa',
+                            style: const TextStyle(
                               color: AppTheme.secondaryText,
                               fontSize: 12,
                             ),
@@ -291,7 +351,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(width: 8),
                     Text(
                       _aiService.isListening
-                          ? 'Escuchando a Don Roberto...'
+                          ? 'Escuchando a $nombreMostrar...'
                           : (_aiService.isSpeaking
                               ? 'ALMA está hablando...'
                               : 'Acompañante Inteligente'),
