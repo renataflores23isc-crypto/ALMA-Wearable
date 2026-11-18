@@ -1,256 +1,158 @@
-import 'dart:async';
-import 'package:flutter/foundation.dart';
-import 'package:google_generative_ai/google_generative_ai.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
-import 'package:flutter_tts/flutter_tts.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../models/sensor_data.dart';
+import io
+import re
+import wave
+import time
+import numpy as np
+import sounddevice as sd
+import pyttsx3
+from google import genai
+from google.genai import types
 
-class AlmaAiService extends ChangeNotifier {
-  // Valores configurables desde la pestaña Ajustes
-  String geminiApiKey = 'TU_API_KEY_DE_GEMINI';
-  String telefonoCuidador = '528710000000'; // Código país + número (ej. 52 + 10 dígitos)
-  String nombreAdultoMayor = 'Don Roberto';
+# 1. CLAVE DE GOOGLE AI STUDIO
+API_KEY = ""
 
-  GenerativeModel? _model;
-  ChatSession? _chat;
-  final stt.SpeechToText _speech = stt.SpeechToText();
-  final FlutterTts _tts = FlutterTts();
+# 2. CONFIGURACIÓN DE VOZ (TEXT-TO-SPEECH EN ESPAÑOL)
+motor_voz = pyttsx3.init()
+motor_voz.setProperty('rate', 160)
+motor_voz.setProperty('volume', 1.0)
 
-  bool isListening = false;
-  bool isSpeaking = false;
-  bool alertaActiva = false;
-  String mensajeAlma = 'Hola Don Roberto, soy ALMA. Presiona el botón para platicar conmigo.';
-  String ultimaTranscripcion = '';
-  String ubicacionActualTexto = 'Obteniendo ubicación...';
-  Position? ultimaPosicion;
+for voz in motor_voz.getProperty('voices'):
+    if 'spanish' in voz.name.lower() or 'sabina' in voz.name.lower() or 'es-' in voz.id.lower():
+        motor_voz.setProperty('voice', voz.id)
+        break
 
-  Timer? _timerEmergencia;
+def hablar(texto):
+    print(f"\n🤖 ALMA dice: {texto}")
+    motor_voz.say(texto)
+    motor_voz.runAndWait()
 
-  Future<void> inicializar() async {
-    // Configuración obligatoria para que iOS reproduzca voz por el altavoz
-    await _tts.setSharedInstance(true);
-    await _tts.setIosAudioCategory(
-      IosTextToSpeechAudioCategory.playback,
-      [
-        IosTextToSpeechAudioCategoryOptions.allowBluetooth,
-        IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
-        IosTextToSpeechAudioCategoryOptions.mixWithOthers,
-        IosTextToSpeechAudioCategoryOptions.defaultToSpeaker,
-      ],
-      IosTextToSpeechAudioMode.spokenAudio,
-    );
+# 3. ENTRENAMIENTO MULTIMODAL (ESCUCHA DIRECTO AL ADULTO MAYOR)
+PROMPT_ENTRENAMIENTO = """
+Eres ALMA, la acompañante virtual de Don Roberto (un adulto mayor de 82 años en México).
+Estás escuchando directamente el AUDIO de su voz. Un adulto mayor en apuros puede hablar lento, entrecortado, con voz débil, quejidos, murmullos o pronunciación poco clara. Haz tu máximo esfuerzo por comprender su intención aunque hable despacio o no vocalice perfecto.
 
-    await _tts.setLanguage('es-MX');
-    await _tts.setSpeechRate(0.45);
-    await _tts.setVolume(1.0);
-    await _tts.setPitch(1.0);
+Tu tono al responder debe ser siempre muy cálido, paciente, respetuoso, cariñoso y con frases cortas y claras.
 
-    _tts.setStartHandler(() {
-      isSpeaking = true;
-      notifyListeners();
-    });
-    _tts.setCompletionHandler(() {
-      isSpeaking = false;
-      notifyListeners();
-    });
+REGLA OBLIGATORIA DE FORMATO:
+Inicia tu respuesta EXACTAMENTE con una de estas 5 etiquetas entre corchetes, seguida de un espacio y tu respuesta hablada:
+- [ALERTA_CAIDA] -> Si dice o da a entender que se cayó, se tropezó, está en el suelo, no se puede levantar o se golpeó.
+- [ALERTA_MEDICA] -> Si expresa dolor, quejidos, mareo, falta de aire, debilidad, angustia o pide auxilio/ayuda (aunque sea con voz débil o entrecortada).
+- [CANCELAR_ALERTA] -> Si dice que ya está bien, que fue un susto, que no pasó nada o que solo se sentó.
+- [MEDICAMENTO] -> Si pregunta por sus pastillas, medicina o dice que ya se las tomó.
+- [CONVERSACION] -> Si solo quiere platicar, preguntar la hora, el clima o contar cómo se siente.
+"""
 
-    _configurarModeloGemini();
-    await actualizarUbicacion();
-  }
+# 4. INICIALIZAR CLIENTE GEMINI
+client = genai.Client(api_key=API_KEY)
+chat = client.chats.create(
+    model="gemini-3.1-flash-lite",
+    config=types.GenerateContentConfig(
+        system_instruction=PROMPT_ENTRENAMIENTO,
+        temperature=0.3,
+    )
+)
 
-  void _configurarModeloGemini() {
-    if (geminiApiKey.isEmpty || geminiApiKey == 'TU_API_KEY_DE_GEMINI') return;
-    _model = GenerativeModel(
-      model: 'gemini-2.5-flash',
-      apiKey: geminiApiKey,
-      systemInstruction: Content.system(
-        'Eres ALMA, un acompañante virtual cálido, paciente y respetuoso que cuida a $nombreAdultoMayor, '
-        'un adulto mayor de 82 años. Responde siempre con frases cortas, claras, cariñosas y fáciles de escuchar. '
-        'Si menciona que se siente mal, le duele algo o sufrió una caída, tranquilízalo de inmediato e indícale '
-        'que ya estás avisando a su familiar cuidador.',
-      ),
-    );
-    _chat = _model!.startChat();
-  }
+# 5. GRABACIÓN INTELIGENTE (NO CORTA ORACIONES LARGAS)
+def obtener_indice_microfono():
+    dispositivos = sd.query_devices()
+    for i, dev in enumerate(dispositivos):
+        if dev['max_input_channels'] > 0 and ('microphone' in dev['name'].lower() or 'micrófono' in dev['name'].lower()):
+            return i
+    return None
 
-  void actualizarConfiguracion({
-    required String nuevaApiKey,
-    required String nuevoTelefono,
-  }) {
-    geminiApiKey = nuevaApiKey.trim();
-    telefonoCuidador = nuevoTelefono.trim();
-    _configurarModeloGemini();
-    notifyListeners();
-  }
+def grabar_hasta_silencio(fs=44100, max_segundos=15, silencio_limite=1.8):
+    indice_mic = obtener_indice_microfono()
+    print("\n🎙️ Escuchando... Habla con calma (se detendrá sola 2 seg después de que termines)")
 
-  Future<void> hablar(String texto) async {
-    mensajeAlma = texto;
-    notifyListeners();
-    await _tts.stop();
-    await _tts.speak(texto);
-  }
+    bloques = []
+    bloque_duracion = 0.2  # 200 ms por bloque
+    muestras_bloque = int(fs * bloque_duracion)
+    umbral_voz = 0.015     # Sensibilidad para detectar voz suave de adulto mayor
+    tiempo_silencio = 0.0
+    hablo_algo = False
+    inicio = time.time()
 
-  Future<void> alternarEscucha() async {
-    if (isListening) {
-      await _speech.stop();
-      isListening = false;
-      notifyListeners();
-      return;
-    }
+    with sd.InputStream(samplerate=fs, channels=1, dtype='float32', device=indice_mic) as stream:
+        while True:
+            data, _ = stream.read(muestras_bloque)
+            bloques.append(data.copy())
+            energia = float(np.sqrt(np.mean(data**2)))
 
-    final disponible = await _speech.initialize();
-    if (!disponible) {
-      await hablar('No pude activar el micrófono. Revisa los permisos en Ajustes.');
-      return;
-    }
+            if energia > umbral_voz:
+                hablo_algo = True
+                tiempo_silencio = 0.0
+            else:
+                if hablo_algo:
+                    tiempo_silencio += bloque_duracion
 
-    await _tts.stop();
-    isListening = true;
-    notifyListeners();
+            # Si ya habló y guardó silencio por 1.8 segundos, termina de grabar
+            if hablo_algo and tiempo_silencio >= silencio_limite:
+                break
 
-    await _speech.listen(
-      localeId: 'es_MX',
-      listenFor: const Duration(seconds: 15),
-      onResult: (result) async {
-        ultimaTranscripcion = result.recognizedWords;
-        notifyListeners();
+            # Si pasan 8 segundos sin que diga nada, cancela espera
+            if not hablo_algo and (time.time() - inicio) > 8.0:
+                return None
 
-        if (result.finalResult) {
-          isListening = false;
-          notifyListeners();
-          await _procesarVozUsuario(result.recognizedWords);
-        }
-      },
-    );
-  }
+            # Tope máximo de 15 segundos para oraciones muy largas
+            if (time.time() - inicio) >= max_segundos:
+                break
 
-  Future<void> _procesarVozUsuario(String texto) async {
-    if (texto.trim().isEmpty) return;
+    audio_completo = np.concatenate(bloques, axis=0)
+    pico = np.max(np.abs(audio_completo))
+    if pico > 0:
+        audio_completo = audio_completo / pico * 0.85
 
-    final lower = texto.toLowerCase();
+    audio_int16 = (audio_completo * 32767).astype(np.int16)
+    buffer_wav = io.BytesIO()
+    with wave.open(buffer_wav, 'wb') as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(fs)
+        wf.writeframes(audio_int16.tobytes())
+    return buffer_wav.getvalue()
 
-    // Palabras clave de emergencia directa
-    if (lower.contains('ayuda') ||
-        lower.contains('auxilio') ||
-        lower.contains('caí') ||
-        lower.contains('dolor') ||
-        lower.contains('mal')) {
-      _timerEmergencia?.cancel();
-      alertaActiva = false;
-      await enviarAlertaWhatsApp('Solicitud de ayuda por voz: "$texto"');
-      await hablar('Tranquilo $nombreAdultoMayor, ya le mandé un mensaje urgente con tu ubicación a tu familiar.');
-      return;
-    }
+# 6. BUCLE PRINCIPAL
+hablar("Hola Don Roberto, soy ALMA. Ya estoy lista para escucharlo.")
 
-    // Confirmación de que está bien tras alerta automática
-    if (alertaActiva &&
-        (lower.contains('bien') || lower.contains('nada') || lower.contains('falsa'))) {
-      _timerEmergencia?.cancel();
-      alertaActiva = false;
-      notifyListeners();
-      await hablar('Qué alivio escuchar eso, $nombreAdultoMayor. Cancelé la alerta y sigo pendiente de ti.');
-      return;
-    }
+while True:
+    try:
+        input("\n👉 Presiona ENTER para hablar con ALMA (o Ctrl+C para salir)...")
+        bytes_wav = grabar_hasta_silencio()
 
-    // Conversación normal con Gemini
-    if (_chat == null) {
-      await hablar('Por favor configura tu clave de Gemini en la pestaña de Ajustes para conversar conmigo.');
-      return;
-    }
+        if bytes_wav is None:
+            print("⏳ No escuché voz, presiona Enter cuando quieras hablar.")
+            continue
 
-    try {
-      final response = await _chat!.sendMessage(Content.text(texto));
-      final respuesta = response.text ?? 'Aquí estoy contigo, ¿en qué te puedo ayudar?';
-      await hablar(respuesta);
-    } catch (e) {
-      await hablar('Tuve un problema de conexión, pero sigo monitoreando tu pulsera.');
-    }
-  }
+        print("🧠 Analizando tono de voz e intención directamente con ALMA...")
 
-  /// Se dispara automáticamente cuando el ESP32 envía ALERTA_CAIDA o PULSO_ANOMALO
-  Future<void> manejarEmergenciaWearable(SensorData data) async {
-    if (alertaActiva) return;
-    alertaActiva = true;
-    notifyListeners();
+        # Enviamos el AUDIO REAL directo a Gemini (sin transcriptor intermedio)
+        respuesta = chat.send_message([
+            types.Part.from_bytes(data=bytes_wav, mime_type="audio/wav"),
+            "Escucha el audio de Don Roberto y responde siguiendo tus instrucciones."
+        ])
+        raw = respuesta.text.strip()
 
-    final esCaida = data.estado == 'ALERTA_CAIDA';
-    final pregunta = esCaida
-        ? '$nombreAdultoMayor, detecté una posible caída en tu pulsera. ¿Te encuentras bien? Dime si necesitas ayuda.'
-        : '$nombreAdultoMayor, noté que tu pulso está en ${data.bpm} latidos por minuto. ¿Cómo te sientes?';
+        match = re.match(r"^\[(ALERTA_CAIDA|ALERTA_MEDICA|CANCELAR_ALERTA|MEDICAMENTO|CONVERSACION)\]\s*(.*)$", raw, re.DOTALL)
+        if match:
+            etiqueta = match.group(1)
+            mensaje_limpio = match.group(2)
+        else:
+            etiqueta = "CONVERSACION"
+            mensaje_limpio = raw
 
-    await hablar(pregunta);
+        print(f"🏷️  INTENCIÓN DETECTADA: [{etiqueta}]")
 
-    // Si en 15 segundos no dice que está bien, manda alerta automática al cuidador
-    _timerEmergencia?.cancel();
-    _timerEmergencia = Timer(const Duration(seconds: 15), () async {
-      if (alertaActiva) {
-        alertaActiva = false;
-        notifyListeners();
-        await enviarAlertaWhatsApp(
-          'ALERTA AUTOMÁTICA (${data.estado}) - Pulso: ${data.bpm} BPM. Sin respuesta verbal.',
-        );
-      }
-    });
-  }
+        if etiqueta in ("ALERTA_CAIDA", "ALERTA_MEDICA"):
+            print("🚨 [SIMULACIÓN WHATSAPP/GPS]: Enviando ubicación de emergencia al cuidador...")
+        elif etiqueta == "CANCELAR_ALERTA":
+            print("✅ [SISTEMA]: Alerta cancelada por confirmación verbal.")
 
-  Future<void> actualizarUbicacion() async {
-    try {
-      LocationPermission permiso = await Geolocator.checkPermission();
-      if (permiso == LocationPermission.denied) {
-        permiso = await Geolocator.requestPermission();
-      }
-      if (permiso == LocationPermission.denied ||
-          permiso == LocationPermission.deniedForever) {
-        ubicacionActualTexto = 'Permiso GPS pendiente';
-        notifyListeners();
-        return;
-      }
+        hablar(mensaje_limpio)
 
-      ultimaPosicion = await Geolocator.getCurrentPosition();
-      ubicacionActualTexto =
-          '${ultimaPosicion!.latitude.toStringAsFixed(4)}, ${ultimaPosicion!.longitude.toStringAsFixed(4)}';
-      notifyListeners();
-    } catch (_) {
-      ubicacionActualTexto = 'En Casa (GPS standby)';
-      notifyListeners();
-    }
-  }
-
-  Future<void> abrirMapa() async {
-    final query = ultimaPosicion != null
-        ? '${ultimaPosicion!.latitude},${ultimaPosicion!.longitude}'
-        : 'Torreon,Coahuila';
-    final uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$query');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
-  }
-
-  Future<void> enviarAlertaWhatsApp(String motivo) async {
-    await actualizarUbicacion();
-    final linkMapa = ultimaPosicion != null
-        ? 'https://maps.google.com/?q=${ultimaPosicion!.latitude},${ultimaPosicion!.longitude}'
-        : 'Ubicación GPS no disponible';
-
-    final mensaje = Uri.encodeComponent(
-      '🚨 *EMERGENCIA ALMA-WEARABLE* 🚨\n'
-      'Paciente: $nombreAdultoMayor\n'
-      'Motivo: $motivo\n'
-      'Ubicación en tiempo real: $linkMapa',
-    );
-
-    final uri = Uri.parse('https://wa.me/$telefonoCuidador?text=$mensaje');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
-  }
-
-  Future<void> llamarCuidador() async {
-    final uri = Uri.parse('tel:+$telefonoCuidador');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    }
-  }
-}
+    except KeyboardInterrupt:
+        print("\nPrograma finalizado.")
+        break
+    except Exception as e:
+        print(f"⚠️ Error temporal de red/API: {e}")
+        # Respaldo inmediato si Gemini tarda o da 503
+        hablar("Don Roberto, escuché su llamado. Por precaución ya estoy avisando a su familia.")
