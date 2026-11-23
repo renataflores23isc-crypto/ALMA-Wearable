@@ -33,19 +33,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 size: 19,
               ),
             ),
+
             const SizedBox(height: 24),
+
             const Text(
               'Ajustes',
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
             ),
+
             const SizedBox(height: 4),
+
             const Text(
               'Dispositivo y configuraciones del sistema',
               style: TextStyle(color: AppTheme.secondaryText, fontSize: 13),
             ),
+
             const SizedBox(height: 18),
+
             const _SectionLabel('SENSIBILIDAD DE DETECCIÓN'),
+
             const SizedBox(height: 8),
+
             Container(
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
               decoration: BoxDecoration(
@@ -67,6 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ),
                       ),
+
                       Text(
                         _sensitivityLabel,
                         style: const TextStyle(
@@ -77,6 +86,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ],
                   ),
+
                   SliderTheme(
                     data: SliderTheme.of(context).copyWith(
                       trackHeight: 6,
@@ -100,8 +110,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                     ),
                   ),
+
                   const Text(
-                    'Configurado para activar alertas de inmediato ante cualquier impacto significativo.',
+                    'La configuración se aplicará al dispositivo '
+                    'cuando se complete la integración con la pulsera.',
                     style: TextStyle(
                       color: AppTheme.secondaryText,
                       fontSize: 10,
@@ -111,9 +123,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
             ),
+
             const SizedBox(height: 20),
+
             const _SectionLabel('CONEXIÓN DEL DISPOSITIVO'),
+
             const SizedBox(height: 8),
+
             Container(
               decoration: BoxDecoration(
                 color: AppTheme.card,
@@ -122,11 +138,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               child: const Column(
                 children: [
-                  _ConnectionRow(icon: Icons.wifi, label: 'Wi-Fi: Conectado'),
+                  _ConnectionRow(
+                    icon: Icons.wifi,
+                    label: 'Wi-Fi',
+                    status: 'Estado no disponible',
+                  ),
+
                   Divider(height: 1, color: AppTheme.border),
+
                   _ConnectionRow(
                     icon: Icons.bluetooth,
-                    label: 'Bluetooth: Pulsera ALMA linked',
+                    label: 'Pulsera ALMA',
+                    status: 'Pendiente de vinculación',
                   ),
                 ],
               ),
@@ -157,10 +180,15 @@ class _SectionLabel extends StatelessWidget {
 }
 
 class _ConnectionRow extends StatelessWidget {
-  const _ConnectionRow({required this.icon, required this.label});
+  const _ConnectionRow({
+    required this.icon,
+    required this.label,
+    required this.status,
+  });
 
   final IconData icon;
   final String label;
+  final String status;
 
   @override
   Widget build(BuildContext context) {
@@ -169,14 +197,39 @@ class _ConnectionRow extends StatelessWidget {
       child: Row(
         children: [
           Icon(icon, color: AppTheme.secondaryText, size: 18),
+
           const SizedBox(width: 12),
+
           Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+
+                const SizedBox(height: 3),
+
+                Text(
+                  status,
+                  style: const TextStyle(
+                    color: AppTheme.secondaryText,
+                    fontSize: 10,
+                  ),
+                ),
+              ],
             ),
           ),
-          const Icon(Icons.circle, color: AppTheme.success, size: 10),
+
+          const Icon(
+            Icons.circle_outlined,
+            color: AppTheme.secondaryText,
+            size: 12,
+          ),
         ],
       ),
     );

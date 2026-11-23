@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:app/screens/app_shell.dart';
 import 'package:app/models/adulto_mayor.dart';
+import 'package:app/models/evento.dart';
 import 'package:app/services/api_service.dart';
 
 class FakeApiService extends ApiService {
@@ -15,6 +16,11 @@ class FakeApiService extends ApiService {
         activo: true,
       ),
     ];
+  }
+
+  @override
+  Future<List<Evento>> obtenerEventos(int idAdulto) async {
+    return [];
   }
 }
 
@@ -40,14 +46,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Historial de Eventos'), findsOneWidget);
+    expect(find.text('Sin eventos registrados'), findsOneWidget);
 
     // Pantalla de alerta
     await tester.tap(find.text('Alerta'));
     await tester.pumpAndSettle();
 
-    expect(find.text('ALMA: Posible caída\ndetectada'), findsOneWidget);
-
-    expect(find.text('Inicio'), findsNothing);
+    expect(find.text('Sin alertas activas'), findsOneWidget);
 
     // Regresar mediante el botón
     await tester.tap(find.byTooltip('Regresar'));
@@ -70,6 +75,7 @@ void main() {
 
     expect(find.text('Sensibilidad de caída'), findsOneWidget);
 
-    expect(find.text('Bluetooth: Pulsera ALMA linked'), findsOneWidget);
+    expect(find.text('Pulsera ALMA'), findsOneWidget);
+    expect(find.text('Pendiente de vinculación'), findsOneWidget);
   });
 }

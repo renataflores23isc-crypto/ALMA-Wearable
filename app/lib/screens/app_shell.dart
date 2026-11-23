@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../widgets/app_bottom_navigation_bar.dart';
 import 'alert_screen.dart';
-import 'history_screen.dart';
 import 'home_screen.dart';
+import 'history_screen.dart';
 import 'settings_screen.dart';
 
 class AppShell extends StatefulWidget {
@@ -21,7 +21,7 @@ class _AppShellState extends State<AppShell> {
 
   late final List<Widget> _screens = [
     HomeScreen(apiService: widget.apiService),
-    const HistoryScreen(),
+    HistoryScreen(apiService: widget.apiService),
     const SizedBox.shrink(),
     const SettingsScreen(),
   ];
@@ -29,7 +29,9 @@ class _AppShellState extends State<AppShell> {
   void _selectDestination(int index) {
     if (index == 2) {
       Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(builder: (_) => const AlertScreen()),
+        MaterialPageRoute<void>(
+          builder: (_) => AlertScreen(apiService: widget.apiService),
+        ),
       );
       return;
     }
