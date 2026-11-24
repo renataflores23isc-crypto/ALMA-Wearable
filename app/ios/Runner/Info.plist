@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>App</string>
+	<string>ALMA</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -65,6 +65,23 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+
+	<!-- Permisos para ALMA-Wearable (BLE, Voz, Ubicación y WhatsApp) -->
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>ALMA necesita Bluetooth para conectarse a tu pulsera wearable de monitoreo.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>ALMA necesita Bluetooth para recibir tus signos vitales en tiempo real.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ALMA necesita acceso al micrófono para poder conversar contigo por voz.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>ALMA necesita reconocimiento de voz para entender lo que dices.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>ALMA necesita tu ubicación para enviarla a tu cuidador en caso de emergencia.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>whatsapp</string>
+		<string>tel</string>
 	</array>
 </dict>
 </plist>

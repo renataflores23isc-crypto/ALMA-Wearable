@@ -37,6 +37,20 @@ dependencies:
   http: ^1.2.2
   url_launcher: ^6.3.3
 
+  # Comunicación Bluetooth Low Energy (BLE)
+  flutter_blue_plus: ^1.32.0
+
+  # Inteligencia Artificial (Gemini)
+  google_generative_ai: ^0.4.6
+
+  # Interacción por Voz (Reconocimiento y Síntesis)
+  speech_to_text: ^7.0.0
+  flutter_tts: ^4.0.2
+
+  # Geolocalización y Envío de Alertas (WhatsApp / Llamadas)
+  geolocator: ^13.0.1
+  url_launcher: ^6.3.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
