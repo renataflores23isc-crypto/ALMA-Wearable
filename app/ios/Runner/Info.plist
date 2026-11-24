@@ -78,6 +78,13 @@
 	<string>ALMA necesita reconocimiento de voz para entender lo que dices.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>ALMA necesita tu ubicación para enviarla a tu cuidador en caso de emergencia.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>ALMA necesita acceder al servidor local XAMPP para consultar perfiles e historial durante las pruebas.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>whatsapp</string>

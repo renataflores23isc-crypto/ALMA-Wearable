@@ -1,12 +1,12 @@
-
 <?php
 
 require_once __DIR__ . "/../config/database.php";
+require_once __DIR__ . "/../config/auth.php";
 
 header("Content-Type: application/json; charset=utf-8");
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: GET, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type");
+header("Access-Control-Allow-Headers: Content-Type, Authorization");
 
 if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
     http_response_code(204);
@@ -14,71 +14,58 @@ if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
 }
 
 try {
+    if ($_SERVER["REQUEST_METHOD"] !== "GET") {
+        alma_responder(false, "Método no permitido.", null, 405);
+    }
+
     $database = new Database();
     $connection = $database->connect();
-
-    if ($_SERVER["REQUEST_METHOD"] !== "GET") {
-        http_response_code(405);
-        echo json_encode([
-            "success" => false,
-            "message" => "Método no permitido."
-        ]);
-        exit;
-    }
-
-    $idAdulto = filter_input(
-        INPUT_GET,
-        "id_adulto",
-        FILTER_VALIDATE_INT
-    );
-
+    $idCuidador = alma_cuidador_autenticado($connection);
+    $idAdulto = filter_input(INPUT_GET, "id_adulto", FILTER_VALIDATE_INT);
     if (!$idAdulto || $idAdulto <= 0) {
-        http_response_code(400);
-        echo json_encode([
-            "success" => false,
-            "message" => "Se requiere un ID de adulto mayor válido."
-        ]);
-        exit;
+        alma_responder(false, "Se requiere un ID de adulto mayor válido.", null, 400);
     }
 
-    $sql = "SELECT
-                e.id_evento,
-                e.tipo_evento,
-                e.titulo,
-                e.descripcion,
-                e.nivel_prioridad,
-                e.estado_atencion,
-                e.fecha_evento,
-                e.fecha_atencion,
-                e.atendido_por
-            FROM eventos e
-            INNER JOIN dispositivos d
-                ON e.id_dispositivo = d.id_dispositivo
-            WHERE d.id_adulto = :id_adulto
-            ORDER BY e.fecha_evento DESC";
-
-    $statement = $connection->prepare($sql);
-
-    $statement->execute([
+    $authorization = $connection->prepare(
+        "SELECT 1
+         FROM cuidadores_adultos
+         WHERE id_cuidador = :id_cuidador AND id_adulto = :id_adulto
+         LIMIT 1"
+    );
+    $authorization->execute([
+        "id_cuidador" => $idCuidador,
         "id_adulto" => $idAdulto
     ]);
+    if (!$authorization->fetchColumn()) {
+        alma_responder(false, "No se encontró un perfil asociado.", null, 404);
+    }
 
-    $eventos = $statement->fetchAll(PDO::FETCH_ASSOC);
+    $statement = $connection->prepare(
+        "SELECT
+            e.id_evento,
+            e.tipo_evento,
+            e.titulo,
+            e.descripcion,
+            e.nivel_prioridad,
+            e.estado_atencion,
+            e.fecha_evento,
+            e.fecha_atencion,
+            e.atendido_por
+         FROM eventos e
+         INNER JOIN dispositivos d
+            ON e.id_dispositivo = d.id_dispositivo
+         WHERE d.id_adulto = :id_adulto
+         ORDER BY e.fecha_evento DESC"
+    );
+    $statement->execute(["id_adulto" => $idAdulto]);
+    $events = $statement->fetchAll(PDO::FETCH_ASSOC);
 
     echo json_encode([
         "success" => true,
-        "total" => count($eventos),
-        "data" => $eventos
+        "total" => count($events),
+        "data" => $events
     ], JSON_UNESCAPED_UNICODE);
-
-} catch (PDOException $e) {
-    error_log("Error en eventos.php: " . $e->getMessage());
-
-    http_response_code(500);
-
-    echo json_encode([
-        "success" => false,
-        "message" => "Error al consultar los eventos.",
-        "debug" => $e->getMessage()
-    ]);
+} catch (Throwable $exception) {
+    error_log("ALMA events API failure: " . get_class($exception));
+    alma_responder(false, "Ocurrió un error al consultar los eventos.", null, 500);
 }

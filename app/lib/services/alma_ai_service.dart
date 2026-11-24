@@ -1,158 +1,532 @@
-import io
-import re
-import wave
-import time
-import numpy as np
-import sounddevice as sd
-import pyttsx3
-from google import genai
-from google.genai import types
+import 'dart:async';
 
-# 1. CLAVE DE GOOGLE AI STUDIO
-API_KEY = ""
+import 'package:flutter/foundation.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:google_generative_ai/google_generative_ai.dart';
+import 'package:speech_to_text/speech_to_text.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-# 2. CONFIGURACIÓN DE VOZ (TEXT-TO-SPEECH EN ESPAÑOL)
-motor_voz = pyttsx3.init()
-motor_voz.setProperty('rate', 160)
-motor_voz.setProperty('volume', 1.0)
+import '../models/sensor_data.dart';
 
-for voz in motor_voz.getProperty('voices'):
-    if 'spanish' in voz.name.lower() or 'sabina' in voz.name.lower() or 'es-' in voz.id.lower():
-        motor_voz.setProperty('voice', voz.id)
-        break
+enum AlmaIntent {
+  fallAlert,
+  medicalAlert,
+  cancelAlert,
+  medication,
+  conversation,
+}
 
-def hablar(texto):
-    print(f"\n🤖 ALMA dice: {texto}")
-    motor_voz.say(texto)
-    motor_voz.runAndWait()
+AlmaIntent classifyAlmaIntent(String text) {
+  final normalized = text
+      .toLowerCase()
+      .replaceAll(RegExp(r'[áàä]'), 'a')
+      .replaceAll(RegExp(r'[éèë]'), 'e')
+      .replaceAll(RegExp(r'[íìï]'), 'i')
+      .replaceAll(RegExp(r'[óòö]'), 'o')
+      .replaceAll(RegExp(r'[úùü]'), 'u');
 
-# 3. ENTRENAMIENTO MULTIMODAL (ESCUCHA DIRECTO AL ADULTO MAYOR)
-PROMPT_ENTRENAMIENTO = """
-Eres ALMA, la acompañante virtual de Don Roberto (un adulto mayor de 82 años en México).
-Estás escuchando directamente el AUDIO de su voz. Un adulto mayor en apuros puede hablar lento, entrecortado, con voz débil, quejidos, murmullos o pronunciación poco clara. Haz tu máximo esfuerzo por comprender su intención aunque hable despacio o no vocalice perfecto.
+  if (RegExp(
+    r'\b(ya estoy bien|estoy bien|fue un susto|fue solo un susto|'
+    r'no paso nada|no necesito ayuda|solo me sente|solo estaba sentado[ao]|'
+    r'cancela la alerta|cancelar alerta)\b',
+  ).hasMatch(normalized)) {
+    return AlmaIntent.cancelAlert;
+  }
+  if (RegExp(
+    r'\b(me cai|me he caido|me golpee|me pegue|me di un golpe|me tropece|'
+    r'me fui al suelo|estoy en el suelo|estoy en el piso|'
+    r'no puedo levantarme|no me puedo levantar|caida)\b',
+  ).hasMatch(normalized)) {
+    return AlmaIntent.fallAlert;
+  }
+  if (RegExp(
+    r'\b(duele|dolor|maread[oa]|mareo|debil(?:idad)?|'
+    r'falta el aire|falta de aire|me falta el aire|'
+    r'dificultad para respirar|dificultad respiratoria|'
+    r'no puedo respirar|me cuesta respirar|angustia|angustiad[oa]|'
+    r'auxilio|ayuda|me siento mal)\b',
+  ).hasMatch(normalized)) {
+    return AlmaIntent.medicalAlert;
+  }
+  if (RegExp(
+    r'\b(medicamentos?|medicina|pastillas?|'
+    r'ya me la tome|ya me lo tome)\b',
+  ).hasMatch(normalized)) {
+    return AlmaIntent.medication;
+  }
+  return AlmaIntent.conversation;
+}
 
-Tu tono al responder debe ser siempre muy cálido, paciente, respetuoso, cariñoso y con frases cortas y claras.
+class AlmaAiService extends ChangeNotifier {
+  static const String _apiKey = String.fromEnvironment('GEMINI_API_KEY');
+  static const String _initialCaregiverPhone = String.fromEnvironment(
+    'ALMA_CAREGIVER_PHONE',
+  );
+  static const String _modelName = 'gemini-3.1-flash-lite';
+  static const Duration _requestTimeout = Duration(seconds: 20);
 
-REGLA OBLIGATORIA DE FORMATO:
-Inicia tu respuesta EXACTAMENTE con una de estas 5 etiquetas entre corchetes, seguida de un espacio y tu respuesta hablada:
-- [ALERTA_CAIDA] -> Si dice o da a entender que se cayó, se tropezó, está en el suelo, no se puede levantar o se golpeó.
-- [ALERTA_MEDICA] -> Si expresa dolor, quejidos, mareo, falta de aire, debilidad, angustia o pide auxilio/ayuda (aunque sea con voz débil o entrecortada).
-- [CANCELAR_ALERTA] -> Si dice que ya está bien, que fue un susto, que no pasó nada o que solo se sentó.
-- [MEDICAMENTO] -> Si pregunta por sus pastillas, medicina o dice que ya se las tomó.
-- [CONVERSACION] -> Si solo quiere platicar, preguntar la hora, el clima o contar cómo se siente.
-"""
+  static const String _systemInstruction = '''
+Eres ALMA, una acompañante para personas adultas mayores. Habla en español claro,
+cálido, paciente, respetuoso y con frases breves. La clasificación local de la
+aplicación tiene prioridad sobre tu respuesta. Nunca afirmes que una alerta,
+llamada o mensaje fue enviado; la aplicación solo puede abrir la opción para que
+el cuidador confirme el envío. No des diagnósticos ni sustituyas atención médica.
+''';
 
-# 4. INICIALIZAR CLIENTE GEMINI
-client = genai.Client(api_key=API_KEY)
-chat = client.chats.create(
-    model="gemini-3.1-flash-lite",
-    config=types.GenerateContentConfig(
-        system_instruction=PROMPT_ENTRENAMIENTO,
-        temperature=0.3,
-    )
-)
+  final SpeechToText _speech = SpeechToText();
+  final FlutterTts _tts = FlutterTts();
 
-# 5. GRABACIÓN INTELIGENTE (NO CORTA ORACIONES LARGAS)
-def obtener_indice_microfono():
-    dispositivos = sd.query_devices()
-    for i, dev in enumerate(dispositivos):
-        if dev['max_input_channels'] > 0 and ('microphone' in dev['name'].lower() or 'micrófono' in dev['name'].lower()):
-            return i
-    return None
+  GenerativeModel? _model;
+  bool _speechReady = false;
+  bool _initialized = false;
+  bool isListening = false;
+  bool isSpeaking = false;
+  bool alertaActiva = false;
+  String estadoAlerta = '';
+  String mensajeAlma = 'Hola, soy ALMA. ¿Cómo puedo ayudarte hoy?';
+  String ultimaTranscripcion = '';
+  String ubicacionActualTexto = 'Ubicación no consultada';
+  String estadoServicio = '';
+  String? nombreAdultoMayor;
+  String telefonoCuidador = _initialCaregiverPhone;
 
-def grabar_hasta_silencio(fs=44100, max_segundos=15, silencio_limite=1.8):
-    indice_mic = obtener_indice_microfono()
-    print("\n🎙️ Escuchando... Habla con calma (se detendrá sola 2 seg después de que termines)")
+  bool get geminiConfigurado => _apiKey.trim().isNotEmpty;
+  String? get _nombreDePila {
+    final name = nombreAdultoMayor?.trim();
+    if (name == null || name.isEmpty) return null;
+    return name.split(RegExp(r'\s+')).first;
+  }
 
-    bloques = []
-    bloque_duracion = 0.2  # 200 ms por bloque
-    muestras_bloque = int(fs * bloque_duracion)
-    umbral_voz = 0.015     # Sensibilidad para detectar voz suave de adulto mayor
-    tiempo_silencio = 0.0
-    hablo_algo = False
-    inicio = time.time()
+  void actualizarNombreAdultoMayor(String? nombre) {
+    final cleanName = nombre?.trim();
+    nombreAdultoMayor = cleanName == null || cleanName.isEmpty
+        ? null
+        : cleanName;
+    final firstName = _nombreDePila;
+    mensajeAlma = firstName == null
+        ? 'Hola, soy ALMA. ¿Cómo puedo ayudarte hoy?'
+        : '¡Hola, $firstName! Soy ALMA. ¿Cómo te encuentras hoy?';
+    notifyListeners();
+  }
 
-    with sd.InputStream(samplerate=fs, channels=1, dtype='float32', device=indice_mic) as stream:
-        while True:
-            data, _ = stream.read(muestras_bloque)
-            bloques.append(data.copy())
-            energia = float(np.sqrt(np.mean(data**2)))
+  String get estadoGemini => geminiConfigurado
+      ? 'Gemini configurado para esta ejecución'
+      : 'Gemini sin configurar; se usa clasificación local y respuestas de respaldo';
 
-            if energia > umbral_voz:
-                hablo_algo = True
-                tiempo_silencio = 0.0
-            else:
-                if hablo_algo:
-                    tiempo_silencio += bloque_duracion
+  Future<void> inicializar() async {
+    if (_initialized && _speechReady) return;
+    _initialized = true;
 
-            # Si ya habló y guardó silencio por 1.8 segundos, termina de grabar
-            if hablo_algo and tiempo_silencio >= silencio_limite:
-                break
+    try {
+      _speechReady = await _speech.initialize(
+        onError: (error) {
+          isListening = false;
+          estadoServicio = _mensajeErrorVoz(error.errorMsg);
+          notifyListeners();
+        },
+        onStatus: (status) {
+          isListening = status == 'listening';
+          notifyListeners();
+        },
+        debugLogging: false,
+      );
+      if (!_speechReady) {
+        estadoServicio = 'El reconocimiento de voz no está disponible.';
+      }
+    } catch (error) {
+      estadoServicio = 'No se pudo iniciar el reconocimiento de voz.';
+      debugPrint('ALMA speech initialization failed (${error.runtimeType}).');
+    }
 
-            # Si pasan 8 segundos sin que diga nada, cancela espera
-            if not hablo_algo and (time.time() - inicio) > 8.0:
-                return None
+    try {
+      await _tts.setLanguage('es-MX');
+      await _tts.setSpeechRate(0.42);
+      await _tts.setVolume(1.0);
+      await _tts.awaitSpeakCompletion(true);
+      _tts.setStartHandler(() {
+        isSpeaking = true;
+        notifyListeners();
+      });
+      _tts.setCompletionHandler(() {
+        isSpeaking = false;
+        notifyListeners();
+      });
+      _tts.setErrorHandler((_) {
+        isSpeaking = false;
+        estadoServicio =
+            'La voz de ALMA no está disponible en este dispositivo.';
+        notifyListeners();
+      });
+    } catch (error) {
+      estadoServicio = 'La voz de ALMA no está disponible en este dispositivo.';
+      debugPrint(
+        'ALMA text-to-speech initialization failed (${error.runtimeType}).',
+      );
+    }
 
-            # Tope máximo de 15 segundos para oraciones muy largas
-            if (time.time() - inicio) >= max_segundos:
-                break
+    if (geminiConfigurado) {
+      _model = GenerativeModel(
+        model: _modelName,
+        apiKey: _apiKey,
+        systemInstruction: Content.system(_systemInstruction),
+        generationConfig: GenerationConfig(temperature: 0.3),
+      );
+    }
+    notifyListeners();
+  }
 
-    audio_completo = np.concatenate(bloques, axis=0)
-    pico = np.max(np.abs(audio_completo))
-    if pico > 0:
-        audio_completo = audio_completo / pico * 0.85
+  Future<void> alternarEscucha() async {
+    if (isListening) {
+      await detenerEscucha();
+      return;
+    }
 
-    audio_int16 = (audio_completo * 32767).astype(np.int16)
-    buffer_wav = io.BytesIO()
-    with wave.open(buffer_wav, 'wb') as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(fs)
-        wf.writeframes(audio_int16.tobytes())
-    return buffer_wav.getvalue()
+    await inicializar();
+    if (!_speechReady) {
+      estadoServicio =
+          'Activa el reconocimiento de voz en este dispositivo '
+          'y revisa el permiso de micrófono.';
+      notifyListeners();
+      return;
+    }
 
-# 6. BUCLE PRINCIPAL
-hablar("Hola Don Roberto, soy ALMA. Ya estoy lista para escucharlo.")
+    try {
+      isListening = true;
+      estadoServicio = '';
+      notifyListeners();
+      await _speech.listen(
+        onResult: (result) {
+          if (result.recognizedWords.trim().isEmpty) return;
+          ultimaTranscripcion = result.recognizedWords.trim();
+          notifyListeners();
+          if (result.finalResult) {
+            unawaited(_procesarTranscripcion(ultimaTranscripcion));
+          }
+        },
+        listenOptions: SpeechListenOptions(
+          localeId: 'es_MX',
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 4),
+          partialResults: true,
+          cancelOnError: true,
+          listenMode: ListenMode.dictation,
+        ),
+      );
+    } catch (error) {
+      isListening = false;
+      estadoServicio =
+          'No se pudo iniciar la escucha. Revisa el permiso '
+          'de micrófono y reconocimiento de voz.';
+      debugPrint('ALMA speech start failed (${error.runtimeType}).');
+      notifyListeners();
+    }
+  }
 
-while True:
-    try:
-        input("\n👉 Presiona ENTER para hablar con ALMA (o Ctrl+C para salir)...")
-        bytes_wav = grabar_hasta_silencio()
+  Future<void> detenerEscucha() async {
+    if (!isListening) return;
+    try {
+      await _speech.stop();
+    } catch (error) {
+      estadoServicio = 'No se pudo detener el reconocimiento de voz.';
+      debugPrint('ALMA speech stop failed (${error.runtimeType}).');
+    } finally {
+      isListening = false;
+      notifyListeners();
+    }
+  }
 
-        if bytes_wav is None:
-            print("⏳ No escuché voz, presiona Enter cuando quieras hablar.")
-            continue
+  Future<void> _procesarTranscripcion(String text) async {
+    final intent = classifyAlmaIntent(text);
+    if (intent == AlmaIntent.fallAlert || intent == AlmaIntent.medicalAlert) {
+      alertaActiva = true;
+      estadoAlerta = _intentLabel(intent);
+      mensajeAlma = _respuestaLocal(intent);
+      notifyListeners();
+      await _hablar(mensajeAlma);
+      return;
+    }
 
-        print("🧠 Analizando tono de voz e intención directamente con ALMA...")
+    if (intent == AlmaIntent.cancelAlert) {
+      alertaActiva = false;
+      estadoAlerta = '';
+    }
 
-        # Enviamos el AUDIO REAL directo a Gemini (sin transcriptor intermedio)
-        respuesta = chat.send_message([
-            types.Part.from_bytes(data=bytes_wav, mime_type="audio/wav"),
-            "Escucha el audio de Don Roberto y responde siguiendo tus instrucciones."
-        ])
-        raw = respuesta.text.strip()
+    var response = _respuestaLocal(intent);
+    final model = _model;
+    if (model == null) {
+      estadoServicio = geminiConfigurado
+          ? 'Gemini aún no está listo. Se usó una respuesta local.'
+          : 'Gemini no está configurado. Se usó una respuesta local.';
+    } else {
+      try {
+        final result = await model
+            .generateContent([
+              Content.text(
+                '${_nombreDePila == null ? '' : 'La persona se llama $_nombreDePila. Dirígete a ella por su nombre cuando sea natural. '}'
+                'Clasificación local: ${_intentLabel(intent)}. '
+                'La persona dijo: "$text". '
+                'Responde en una o dos frases breves.',
+              ),
+            ])
+            .timeout(_requestTimeout);
+        final generated = result.text?.trim();
+        if (generated != null && generated.isNotEmpty) {
+          response = generated.replaceFirst(
+            RegExp(
+              r'^\[(ALERTA_CAIDA|ALERTA_MEDICA|CANCELAR_ALERTA|MEDICAMENTO|CONVERSACION)\]\s*',
+              caseSensitive: false,
+            ),
+            '',
+          );
+        }
+        estadoServicio = '';
+      } on TimeoutException {
+        estadoServicio = 'Gemini tardó demasiado. Se usó una respuesta local.';
+      } on InvalidApiKey {
+        estadoServicio =
+            'La clave de Gemini no es válida. Revisa la '
+            'configuración de ejecución.';
+      } on GenerativeAIException catch (error) {
+        estadoServicio = _mensajeErrorGemini(error.message);
+      } catch (error) {
+        estadoServicio =
+            'Gemini no está disponible. Se usó una respuesta local.';
+        debugPrint('ALMA Gemini request failed (${error.runtimeType}).');
+      }
+    }
 
-        match = re.match(r"^\[(ALERTA_CAIDA|ALERTA_MEDICA|CANCELAR_ALERTA|MEDICAMENTO|CONVERSACION)\]\s*(.*)$", raw, re.DOTALL)
-        if match:
-            etiqueta = match.group(1)
-            mensaje_limpio = match.group(2)
-        else:
-            etiqueta = "CONVERSACION"
-            mensaje_limpio = raw
+    mensajeAlma = response;
+    notifyListeners();
+    await _hablar(response);
+  }
 
-        print(f"🏷️  INTENCIÓN DETECTADA: [{etiqueta}]")
+  String _mensajeErrorGemini(String message) {
+    final normalized = message.toLowerCase();
+    if (normalized.contains('api key') ||
+        normalized.contains('unauthorized') ||
+        normalized.contains('401') ||
+        normalized.contains('403')) {
+      return 'Gemini rechazó la clave. Verifica la configuración local.';
+    }
+    if (normalized.contains('429') || normalized.contains('quota')) {
+      return 'Gemini alcanzó el límite de uso. Se usó una respuesta local.';
+    }
+    if (normalized.contains('503') ||
+        normalized.contains('overloaded') ||
+        normalized.contains('unavailable')) {
+      return 'Gemini está temporalmente ocupado. Se usó una respuesta local.';
+    }
+    return 'No se pudo consultar Gemini. Se usó una respuesta local.';
+  }
 
-        if etiqueta in ("ALERTA_CAIDA", "ALERTA_MEDICA"):
-            print("🚨 [SIMULACIÓN WHATSAPP/GPS]: Enviando ubicación de emergencia al cuidador...")
-        elif etiqueta == "CANCELAR_ALERTA":
-            print("✅ [SISTEMA]: Alerta cancelada por confirmación verbal.")
+  String _mensajeErrorVoz(String message) {
+    final normalized = message.toLowerCase();
+    if (normalized.contains('permission') || normalized.contains('denied')) {
+      return 'Permite el acceso al micrófono y al reconocimiento de voz.';
+    }
+    return 'El reconocimiento de voz se detuvo. Puedes volver a intentarlo.';
+  }
 
-        hablar(mensaje_limpio)
+  String _respuestaLocal(AlmaIntent intent) {
+    final firstName = _nombreDePila;
+    final address = firstName == null ? '' : '$firstName, ';
+    return switch (intent) {
+      AlmaIntent.fallAlert =>
+        '${address}te escucho. Si estás en peligro, '
+            'contacta al cuidador ahora desde la sección de alertas.',
+      AlmaIntent.medicalAlert =>
+        '${address}te escucho. Si el malestar continúa o te cuesta respirar, '
+            'contacta al cuidador o a emergencias ahora.',
+      AlmaIntent.cancelAlert =>
+        '${address}gracias por avisarme. La alerta de voz quedó cancelada. '
+            'La pulsera puede mantener activa una alerta de sensor.',
+      AlmaIntent.medication =>
+        '${address}entiendo. No puedo confirmar horarios ni dosis. Consulta las '
+            'indicaciones de tu cuidador o profesional de salud.',
+      AlmaIntent.conversation =>
+        '${address}te escucho con atención. ¿En qué puedo ayudarte?',
+    };
+  }
 
-    except KeyboardInterrupt:
-        print("\nPrograma finalizado.")
-        break
-    except Exception as e:
-        print(f"⚠️ Error temporal de red/API: {e}")
-        # Respaldo inmediato si Gemini tarda o da 503
-        hablar("Don Roberto, escuché su llamado. Por precaución ya estoy avisando a su familia.")
+  String respuestaLocalPara(String texto) {
+    return _respuestaLocal(classifyAlmaIntent(texto));
+  }
+
+  String _intentLabel(AlmaIntent intent) {
+    return switch (intent) {
+      AlmaIntent.fallAlert => 'ALERTA_CAIDA',
+      AlmaIntent.medicalAlert => 'ALERTA_MEDICA',
+      AlmaIntent.cancelAlert => 'CANCELAR_ALERTA',
+      AlmaIntent.medication => 'MEDICAMENTO',
+      AlmaIntent.conversation => 'CONVERSACION',
+    };
+  }
+
+  Future<void> _hablar(String text) async {
+    try {
+      await _tts.speak(text);
+    } catch (error) {
+      isSpeaking = false;
+      estadoServicio = 'ALMA no pudo reproducir la respuesta en voz.';
+      debugPrint('ALMA speech output failed (${error.runtimeType}).');
+      notifyListeners();
+    }
+  }
+
+  void manejarEmergenciaWearable(SensorData data) {
+    if (!data.esAlerta) return;
+    alertaActiva = true;
+    estadoAlerta = data.estado;
+    mensajeAlma = data.estado == 'ALERTA_CAIDA'
+        ? 'La pulsera detectó un posible impacto. Revisa la alerta y '
+              'contacta al cuidador.'
+        : 'La pulsera detectó un pulso fuera de rango. Revisa la alerta y '
+              'contacta al cuidador.';
+    notifyListeners();
+  }
+
+  void actualizarConfiguracion({required String nuevoTelefono}) {
+    final normalized = nuevoTelefono.replaceAll(RegExp(r'[\s()-]'), '');
+    if (normalized.isNotEmpty &&
+        !RegExp(r'^\+?\d{8,15}$').hasMatch(normalized)) {
+      throw const FormatException(
+        'Ingresa un teléfono con código de país y entre 8 y 15 dígitos.',
+      );
+    }
+    telefonoCuidador = normalized;
+    notifyListeners();
+  }
+
+  Future<Position?> _obtenerUbicacion() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        ubicacionActualTexto = 'Ubicación desactivada';
+        estadoServicio = 'Activa los servicios de ubicación para obtener GPS.';
+        notifyListeners();
+        return null;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        ubicacionActualTexto = 'Permiso de ubicación no disponible';
+        estadoServicio = 'Permite el acceso a la ubicación para compartir GPS.';
+        notifyListeners();
+        return null;
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 10),
+        ),
+      );
+      ubicacionActualTexto =
+          '${position.latitude.toStringAsFixed(5)}, '
+          '${position.longitude.toStringAsFixed(5)}';
+      estadoServicio = '';
+      notifyListeners();
+      return position;
+    } on TimeoutException {
+      ubicacionActualTexto = 'Ubicación no disponible';
+      estadoServicio = 'No se obtuvo una ubicación a tiempo.';
+      notifyListeners();
+      return null;
+    } catch (error) {
+      ubicacionActualTexto = 'Ubicación no disponible';
+      estadoServicio = 'No se pudo obtener la ubicación del dispositivo.';
+      debugPrint('ALMA location request failed (${error.runtimeType}).');
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<void> abrirMapa() async {
+    final position = await _obtenerUbicacion();
+    if (position == null) return;
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '${position.latitude},${position.longitude}',
+    });
+    try {
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        estadoServicio = 'No se pudo abrir el mapa en este dispositivo.';
+        notifyListeners();
+      }
+    } catch (error) {
+      estadoServicio = 'No se pudo abrir el mapa en este dispositivo.';
+      debugPrint('ALMA map launch failed (${error.runtimeType}).');
+      notifyListeners();
+    }
+  }
+
+  Future<void> enviarAlertaWhatsApp(String detalle) async {
+    final phone = telefonoCuidador.replaceAll(RegExp(r'\D'), '');
+    if (!RegExp(r'^\d{8,15}$').hasMatch(phone)) {
+      estadoServicio = 'Configura un teléfono de cuidador válido en Ajustes.';
+      notifyListeners();
+      return;
+    }
+
+    final position = await _obtenerUbicacion();
+    final location = position == null
+        ? 'Ubicación actual no disponible.'
+        : 'Ubicación: https://maps.google.com/?q='
+              '${position.latitude},${position.longitude}';
+    final uri = Uri.https('wa.me', '/$phone', {
+      'text': 'ALMA: $detalle\n$location',
+    });
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        estadoServicio =
+            'Se abrió WhatsApp. Revisa y confirma el envío del mensaje.';
+      } else {
+        estadoServicio =
+            'No se pudo abrir WhatsApp. El mensaje no fue enviado.';
+      }
+    } catch (error) {
+      estadoServicio = 'No se pudo abrir WhatsApp. El mensaje no fue enviado.';
+      debugPrint('ALMA WhatsApp launch failed (${error.runtimeType}).');
+    }
+    notifyListeners();
+  }
+
+  Future<void> llamarCuidador() async {
+    final phone = telefonoCuidador.replaceAll(RegExp(r'\D'), '');
+    if (!RegExp(r'^\d{8,15}$').hasMatch(phone)) {
+      estadoServicio = 'Configura un teléfono de cuidador válido en Ajustes.';
+      notifyListeners();
+      return;
+    }
+
+    try {
+      final started = await launchUrl(Uri(scheme: 'tel', path: phone));
+      estadoServicio = started
+          ? 'Se abrió la aplicación de llamadas; confirma antes de llamar.'
+          : 'No se pudo abrir la aplicación de llamadas.';
+    } catch (error) {
+      estadoServicio = 'No se pudo abrir la aplicación de llamadas.';
+      debugPrint('ALMA phone launch failed (${error.runtimeType}).');
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    unawaited(
+      _speech.cancel().catchError((Object error) {
+        debugPrint('ALMA speech cleanup failed (${error.runtimeType}).');
+      }),
+    );
+    unawaited(
+      _tts.stop().then<void>((_) {}).catchError((Object error) {
+        debugPrint('ALMA voice cleanup failed (${error.runtimeType}).');
+      }),
+    );
+    super.dispose();
+  }
+}

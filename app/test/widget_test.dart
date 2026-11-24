@@ -76,6 +76,6 @@ void main() {
     expect(find.text('Sensibilidad de caída'), findsOneWidget);
 
     expect(find.text('Pulsera ALMA'), findsOneWidget);
-    expect(find.text('Pendiente de vinculación'), findsOneWidget);
+    expect(find.text('Desconectada'), findsOneWidget);
   });
 }

@@ -45,18 +45,33 @@ Los componentes contemplados para el prototipo son:
 
 La aplicación se desarrolla utilizando Flutter y contempla las siguientes secciones:
 
-1. **Inicio:** muestra el estado general de la pulsera, información del usuario, batería y ubicación.
-2. **Historial:** presenta los eventos y registros generados por el sistema.
-3. **Alertas:** muestra notificaciones relacionadas con posibles situaciones de emergencia.
-4. **Ajustes:** permite consultar y configurar parámetros del dispositivo.
+1. **Inicio:** consulta el perfil al backend, muestra el estado BLE/lecturas y ofrece voz, GPS y acceso al contacto de emergencia. Los datos no disponibles se indican como tales.
+2. **Historial:** combina eventos del backend con eventos BLE de la sesión actual.
+3. **Alertas:** consulta alertas pendientes y permite abrir la aplicación externa de llamadas o WhatsApp.
+4. **Ajustes:** permite configurar temporalmente el teléfono del cuidador y consultar el estado de Gemini y BLE.
 
 La interfaz gráfica fue diseñada previamente en Figma. Se busca conservar el diseño establecido durante su implementación.
 
 La primera etapa de desarrollo está orientada a iOS.
 
+El inicio solicita registrar o iniciar sesión como cuidador. El backend usa las
+tablas existentes `cuidadores`, `adultos_mayores` y `cuidadores_adultos`, y
+requiere autenticación para consultar perfiles e historial. No se modificó el
+esquema MariaDB. El token de sesión se conserva en almacenamiento seguro del
+dispositivo; revisa [app/README.md](app/README.md) para configurar XAMPP, probar
+el registro y conocer las medidas de seguridad pendientes para producción.
+
+La escucha de voz inicia solo cuando el usuario toca el control de micrófono; no
+hay escucha permanente ni escucha en segundo plano. La clasificación local de
+frases y las alertas de sensores no dependen de Gemini. Una llamada o mensaje no
+se considera enviado hasta que la persona confirma la acción en la app externa.
+Consulta [app/README.md](app/README.md) para los comandos de prueba, parámetros
+`--dart-define` y limitaciones.
+
 ## 📡 Comunicación Bluetooth LE
 
-La comunicación entre la pulsera y la aplicación se plantea mediante Bluetooth Low Energy (BLE).
+La app Flutter y el firmware implementan comunicación Bluetooth Low Energy
+(BLE), pendiente de validación física con la pulsera.
 
 **Nombre de dispositivo:**
 `ALMA-Wearable`
@@ -95,6 +110,11 @@ Estados contemplados:
 - PULSO_ANOMALO
 
 *La estructura y los parámetros de detección corresponden a una implementación preliminar y deberán validarse mediante pruebas.*
+
+El sketch anuncia el nombre del wearable en scan response. Los campos BLE se
+validan en Flutter; las tramas incompletas o fuera de rango se descartan.
+Consulta [docs/protocolo_ble/README.md](docs/protocolo_ble/README.md) para el
+detalle del protocolo.
 
 ## 📂 Estructura del repositorio
 
@@ -225,26 +245,24 @@ git push -u origin feature/nueva-funcionalidad
 |---|---|
 | Diseño de interfaces en Figma | Completado |
 | Creación del proyecto Flutter | Completado |
-| Configuración inicial de la aplicación | En desarrollo |
-| Implementación de interfaces | En desarrollo |
-| Diseño del hardware | En desarrollo |
-| Construcción de la pulsera | Pendiente |
-| Comunicación BLE | Pendiente de integración |
-| Base de datos | Pendiente |
-| Pruebas de funcionamiento | Pendiente |
+| Configuración inicial de la aplicación | Implementada; validar en dispositivos |
+| Interfaces y navegación | Implementadas; con pruebas automatizadas |
+| Integración BLE app/firmware | Implementada; pendiente de validar físicamente |
+| Detección local en firmware | Implementada de forma preliminar; requiere calibración |
+| Backend PHP/MariaDB | Endpoints de perfil e historial existentes; requiere servidor disponible |
+| Voz, GPS y contacto | Flujo en primer plano implementado; requiere permisos y pruebas en iPhone |
+| Pruebas físicas del prototipo | Pendientes con pulsera, sensores y iPhone |
 
 ## 🔮 Desarrollo futuro
 
-Entre las funcionalidades que se contempla implementar se encuentran:
+Pendientes para preparar una versión de campo:
 
-- Comunicación BLE entre la pulsera y la aplicación.
-- Visualización de datos obtenidos por los sensores.
-- Detección y notificación de posibles caídas.
-- Registro e historial de eventos.
-- Integración de ubicación mediante GPS del dispositivo móvil.
-- Interacción por voz.
-- Gestión de usuarios y cuidadores.
-- Almacenamiento y consulta de información.
+- Probar en iPhone el ciclo BLE, reconexión manual, notificaciones y permisos.
+- Calibrar detección de caídas/pulso y verificar los sensores con procedimientos
+  seguros; el firmware todavía no calcula SpO₂.
+- Añadir una API autenticada para persistir alertas BLE y controlar su atención.
+- Validar despliegue TLS, autenticación y controles de acceso del backend.
+- Proteger la clave Gemini tras un backend antes de distribuir la app.
 
 ## ⚠️ Consideraciones
 

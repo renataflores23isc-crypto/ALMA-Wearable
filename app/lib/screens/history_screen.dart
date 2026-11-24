@@ -2,13 +2,22 @@ import 'package:flutter/material.dart';
 
 import '../models/adulto_mayor.dart';
 import '../models/evento.dart';
+import '../models/sensor_data.dart';
 import '../services/api_service.dart';
+import '../services/ble_service.dart';
 import '../theme/app_theme.dart';
 
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key, this.apiService});
+  const HistoryScreen({
+    super.key,
+    this.apiService,
+    this.bleService,
+    this.adultoMayor,
+  });
 
   final ApiService? apiService;
+  final BleService? bleService;
+  final AdultoMayor? adultoMayor;
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -28,8 +37,35 @@ class _HistoryScreenState extends State<HistoryScreen> {
     super.initState();
 
     _apiService = widget.apiService ?? ApiService();
+    widget.bleService?.addListener(_onBleStateChanged);
+    _adulto = widget.adultoMayor;
 
     _cargarHistorial();
+  }
+
+  @override
+  void didUpdateWidget(covariant HistoryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.adultoMayor?.idAdulto != widget.adultoMayor?.idAdulto) {
+      _adulto = widget.adultoMayor;
+      _cargarHistorial();
+    }
+  }
+
+  void _onBleStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  List<EventoRegistro> get _eventosLocales =>
+      widget.bleService?.historial
+          .where((evento) => evento.tipo != 'NORMAL')
+          .toList() ??
+      [];
+
+  @override
+  void dispose() {
+    widget.bleService?.removeListener(_onBleStateChanged);
+    super.dispose();
   }
 
   Future<void> _cargarHistorial() async {
@@ -41,11 +77,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
     });
 
     try {
-      final adultos = await _apiService.obtenerAdultosMayores();
-
-      final activos = adultos.where((adulto) => adulto.activo).toList();
-
-      if (activos.isEmpty) {
+      var selectedAdult = widget.adultoMayor ?? _adulto;
+      if (selectedAdult == null) {
+        final adults = await _apiService.obtenerAdultosMayores();
+        for (final adult in adults) {
+          if (adult.activo) {
+            selectedAdult = adult;
+            break;
+          }
+        }
+      }
+      if (selectedAdult == null) {
         if (!mounted) return;
 
         setState(() {
@@ -57,14 +99,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
         return;
       }
 
-      final adulto = activos.first;
-
-      final eventos = await _apiService.obtenerEventos(adulto.idAdulto);
+      final eventos = await _apiService.obtenerEventos(selectedAdult.idAdulto);
 
       if (!mounted) return;
 
       setState(() {
-        _adulto = adulto;
+        _adulto = selectedAdult;
         _eventos = eventos;
         _cargando = false;
       });
@@ -212,20 +252,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     child: CircularProgressIndicator(),
                   ),
                 )
-              else if (_error != null)
+              else if (_error != null) ...[
                 _estadoMensaje(
                   icon: Icons.cloud_off_outlined,
                   titulo: 'No se pudo cargar el historial',
                   descripcion: 'Verifica la conexión con el servidor.',
                   boton: true,
-                )
-              else if (_adulto == null)
+                ),
+                ..._construirEventosLocales(),
+              ] else if (_adulto == null && _eventosLocales.isEmpty)
                 _estadoMensaje(
                   icon: Icons.person_outline,
                   titulo: 'No hay adultos registrados',
                   descripcion: 'No se encontró un adulto mayor activo.',
                 )
-              else if (_eventos.isEmpty)
+              else if (_eventos.isEmpty && _eventosLocales.isEmpty)
                 _estadoMensaje(
                   icon: Icons.history,
                   titulo: 'Sin eventos registrados',
@@ -233,7 +274,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       'Cuando ALMA detecte una actividad o emergencia, '
                       'aparecerá aquí.',
                 )
-              else
+              else ...[
+                ..._construirEventosLocales(),
                 ..._eventos.map((evento) {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 14),
@@ -249,11 +291,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                   );
                 }),
+              ],
             ],
           ),
         ),
       ),
     );
+  }
+
+  List<Widget> _construirEventosLocales() {
+    return _eventosLocales.map((evento) {
+      final date = evento.fecha.toLocal();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: _TimelineEvent(
+          color: evento.tipo == 'DESCONEXION' ? Colors.orange : AppTheme.danger,
+          title: evento.titulo,
+          time: _formatearHora(date),
+          date: _formatearFecha(date),
+          description: evento.descripcion,
+          status: 'Evento local de esta sesión',
+        ),
+      );
+    }).toList();
   }
 
   Widget _estadoMensaje({

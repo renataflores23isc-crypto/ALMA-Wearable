@@ -1,4 +1,3 @@
-
 class Evento {
   final int idEvento;
   final String tipoEvento;
@@ -21,17 +20,34 @@ class Evento {
   });
 
   factory Evento.fromJson(Map<String, dynamic> json) {
+    final id = int.tryParse(json['id_evento']?.toString() ?? '');
+    final tipo = json['tipo_evento'];
+    final fecha = DateTime.tryParse(json['fecha_evento']?.toString() ?? '');
+    if (id == null || tipo is! String || tipo.isEmpty || fecha == null) {
+      throw const FormatException('El evento recibido no es válido.');
+    }
+
+    final fechaAtencionJson = json['fecha_atencion'];
+    final fechaAtencion = fechaAtencionJson == null
+        ? null
+        : DateTime.tryParse(fechaAtencionJson.toString());
+    if (fechaAtencionJson != null && fechaAtencion == null) {
+      throw const FormatException(
+        'La fecha de atención del evento es inválida.',
+      );
+    }
+
     return Evento(
-      idEvento: int.parse(json['id_evento'].toString()),
-      tipoEvento: json['tipo_evento'] ?? 'OTRO',
-      titulo: json['titulo'] ?? 'Evento',
+      idEvento: id,
+      tipoEvento: tipo,
+      titulo: json['titulo'] is String && (json['titulo'] as String).isNotEmpty
+          ? json['titulo'] as String
+          : 'Evento',
       descripcion: json['descripcion']?.toString(),
-      nivelPrioridad: json['nivel_prioridad'] ?? 'MEDIA',
-      estadoAtencion: json['estado_atencion'] ?? 'PENDIENTE',
-      fechaEvento: DateTime.parse(json['fecha_evento'].toString()),
-      fechaAtencion: json['fecha_atencion'] == null
-          ? null
-          : DateTime.parse(json['fecha_atencion'].toString()),
+      nivelPrioridad: json['nivel_prioridad']?.toString() ?? 'MEDIA',
+      estadoAtencion: json['estado_atencion']?.toString() ?? 'PENDIENTE',
+      fechaEvento: fecha,
+      fechaAtencion: fechaAtencion,
     );
   }
 }

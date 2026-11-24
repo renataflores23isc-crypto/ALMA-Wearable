@@ -32,19 +32,64 @@ class SensorData {
   factory SensorData.fromBlePayload(String raw) {
     final Map<String, String> map = {};
     for (final part in raw.split('|')) {
-      final kv = part.split(':');
-      if (kv.length == 2) {
-        map[kv[0].trim()] = kv[1].trim();
+      final separator = part.indexOf(':');
+      if (separator <= 0 || separator != part.lastIndexOf(':')) {
+        throw const FormatException('Formato de trama BLE inválido.');
       }
+
+      final key = part.substring(0, separator).trim();
+      final value = part.substring(separator + 1).trim();
+      if (key.isEmpty || value.isEmpty || map.containsKey(key)) {
+        throw const FormatException('Campo BLE vacío o duplicado.');
+      }
+      map[key] = value;
+    }
+
+    const requiredFields = {
+      'BPM',
+      'ACC_X',
+      'ACC_Y',
+      'ACC_Z',
+      'AUDIO',
+      'ESTADO',
+    };
+    if (map.length != requiredFields.length ||
+        !map.keys.toSet().containsAll(requiredFields)) {
+      throw const FormatException('La trama BLE no contiene todos los campos.');
+    }
+
+    final bpm = int.tryParse(map['BPM']!);
+    final accX = double.tryParse(map['ACC_X']!);
+    final accY = double.tryParse(map['ACC_Y']!);
+    final accZ = double.tryParse(map['ACC_Z']!);
+    final audio = int.tryParse(map['AUDIO']!);
+    final estado = map['ESTADO']!;
+    if (bpm == null ||
+        bpm < 0 ||
+        bpm > 220 ||
+        accX == null ||
+        !accX.isFinite ||
+        accX.abs() > 40 ||
+        accY == null ||
+        !accY.isFinite ||
+        accY.abs() > 40 ||
+        accZ == null ||
+        !accZ.isFinite ||
+        accZ.abs() > 40 ||
+        audio == null ||
+        audio < 0 ||
+        audio > 65535 ||
+        !const {'NORMAL', 'ALERTA_CAIDA', 'PULSO_ANOMALO'}.contains(estado)) {
+      throw const FormatException('La trama BLE contiene valores inválidos.');
     }
 
     return SensorData(
-      bpm: int.tryParse(map['BPM'] ?? '0') ?? 0,
-      accX: double.tryParse(map['ACC_X'] ?? '0.0') ?? 0.0,
-      accY: double.tryParse(map['ACC_Y'] ?? '0.0') ?? 0.0,
-      accZ: double.tryParse(map['ACC_Z'] ?? '9.8') ?? 9.8,
-      audio: int.tryParse(map['AUDIO'] ?? '0') ?? 0,
-      estado: map['ESTADO'] ?? 'NORMAL',
+      bpm: bpm,
+      accX: accX,
+      accY: accY,
+      accZ: accZ,
+      audio: audio,
+      estado: estado,
     );
   }
 

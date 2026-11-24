@@ -69,6 +69,8 @@ const int sendInterval = 100;
 String estadoSistema = "NORMAL";
 String ultimoTipoAlerta = "NORMAL";
 unsigned long tiempoUltimaAlerta = 0;
+unsigned long tiempoUltimoTono = 0;
+const unsigned long intervaloTonoAlerta = 1000;
 
 class MyServerCallbacks: public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) {
@@ -224,7 +226,7 @@ void setup() {
 
   BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(SERVICE_UUID);
-  pAdvertising->setScanResponse(false);
+  pAdvertising->setScanResponse(true);
   pAdvertising->setMinPreferred(0x0);
   BLEDevice::startAdvertising();
 
@@ -275,7 +277,7 @@ void loop() {
       }
     }
 
-    int16_t amplitudAudio = maxVal - minVal;
+    int32_t amplitudAudio = maxVal - minVal;
     if (amplitudAudio < UMBRAL_RUIDO_AUDIO) {
       amplitudAudio = 0;
     } else {
@@ -314,7 +316,10 @@ void loop() {
 
     if (millis() - tiempoUltimaAlerta < 3000 && tiempoUltimaAlerta > 0) {
       estadoSistema = ultimoTipoAlerta;
-      reproducirTonoAlerta(1400.0, 60);
+      if (millis() - tiempoUltimoTono >= intervaloTonoAlerta) {
+        reproducirTonoAlerta(1400.0, 60);
+        tiempoUltimoTono = millis();
+      }
     }
 
     // D. Armar y enviar trama BLE
